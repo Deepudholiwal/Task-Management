@@ -1,0 +1,289 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MANAGER
+  LEAD
+  DEVELOPER
+  QA
+  CLIENT
+  GUEST
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TaskStatusCategory {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+  ARCHIVED
+}
+
+enum AutomationStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  memberships   WorkspaceMember[]
+  assignedTasks Task[]    @relation("TaskAssignee")
+  reportedTasks Task[]    @relation("TaskReporter")
+  comments      Comment[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Workspace {
+  id            String            @id @default(cuid())
+  name          String
+  slug          String            @unique
+  plan          String            @default("enterprise")
+  members       WorkspaceMember[]
+  projects      Project[]
+  automations   Automation[]
+  notifications Notification[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(DEVELOPER)
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+}
+
+model Project {
+  id          String      @id @default(cuid())
+  workspaceId String
+  name        String
+  key         String
+  summary     String
+  health      Int         @default(85)
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  boards      Board[]
+  sprints     Sprint[]
+  epics       Epic[]
+  tasks       Task[]
+  documents   Document[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([workspaceId, key])
+}
+
+model Board {
+  id        String       @id @default(cuid())
+  projectId String
+  name      String
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  statuses  BoardStatus[]
+}
+
+model BoardStatus {
+  id       String             @id @default(cuid())
+  boardId  String
+  name     String
+  category TaskStatusCategory
+  order    Int
+  board    Board              @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  tasks    Task[]
+}
+
+model Sprint {
+  id        String    @id @default(cuid())
+  projectId String
+  name      String
+  goal      String
+  startsAt  DateTime
+  endsAt    DateTime
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+}
+
+model Epic {
+  id        String @id @default(cuid())
+  projectId String
+  name      String
+  color     String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  projectId      String
+  statusId       String?
+  sprintId       String?
+  epicId         String?
+  parentId       String?
+  assigneeId     String?
+  reporterId     String?
+  key            String
+  title          String
+  description    String       @db.Text
+  priority       TaskPriority  @default(MEDIUM)
+  storyPoints    Int          @default(0)
+  estimateMins   Int          @default(0)
+  loggedMins     Int          @default(0)
+  startsAt       DateTime?
+  dueAt          DateTime?
+  aiSummary      String?
+  aiRisk         String?
+  project        Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  status         BoardStatus? @relation(fields: [statusId], references: [id])
+  sprint         Sprint?      @relation(fields: [sprintId], references: [id])
+  epic           Epic?        @relation(fields: [epicId], references: [id])
+  parent         Task?        @relation("Subtasks", fields: [parentId], references: [id])
+  subtasks       Task[]       @relation("Subtasks")
+  assignee       User?        @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  reporter       User?        @relation("TaskReporter", fields: [reporterId], references: [id])
+  labels         TaskLabel[]
+  comments       Comment[]
+  activities     Activity[]
+  dependencies   TaskRelation[] @relation("TaskDependency")
+  dependents     TaskRelation[] @relation("TaskDependent")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([projectId, key])
+}
+
+model Label {
+  id          String      @id @default(cuid())
+  workspaceId String
+  name        String
+  color       String
+  tasks       TaskLabel[]
+}
+
+model TaskLabel {
+  taskId  String
+  labelId String
+  task    Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  label   Label  @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, labelId])
+}
+
+model TaskRelation {
+  id        String @id @default(cuid())
+  sourceId  String
+  targetId  String
+  type      String
+  source    Task   @relation("TaskDependency", fields: [sourceId], references: [id], onDelete: Cascade)
+  target    Task   @relation("TaskDependent", fields: [targetId], references: [id], onDelete: Cascade)
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  taskId    String
+  userId    String
+  body      String   @db.Text
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Activity {
+  id        String   @id @default(cuid())
+  taskId    String
+  actorId   String?
+  verb      String
+  metadata  Json
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Document {
+  id        String   @id @default(cuid())
+  projectId String
+  title     String
+  body      Json
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Automation {
+  id          String           @id @default(cuid())
+  workspaceId String
+  name        String
+  status      AutomationStatus @default(DRAFT)
+  definition  Json
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+}
+
+model Notification {
+  id          String    @id @default(cuid())
+  workspaceId String
+  userId      String?
+  title       String
+  body        String
+  readAt      DateTime?
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+}
